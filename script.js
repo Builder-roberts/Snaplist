@@ -1053,6 +1053,7 @@
   function openMenu() {
     openSheet('<h2>Menu</h2><div class="menuList">' +
       '<button type="button" class="menuItem" data-m="tags">Manage tags</button>' +
+      '<button type="button" class="menuItem" data-m="look">Style &amp; colors</button>' +
       '<button type="button" class="menuItem" data-m="export">Export backup</button>' +
       '<button type="button" class="menuItem" data-m="import">Import backup</button></div>' +
       '<p class="hintline">Everything lives on this phone only. A backup file includes your photos, so it can get large.</p>' +
@@ -1063,10 +1064,62 @@
           if (!b) return;
           var m = b.getAttribute("data-m");
           if (m === "tags") openTags();
+          else if (m === "look") openLook();
           else if (m === "export") { closeOverlay(); exportBackup(); }
           else if (m === "import") { $("importIn").click(); closeOverlay(); }
         };
         $("mClose").onclick = closeOverlay;
+      });
+  }
+
+  // ---------- Style and palette ----------
+  var LOOK_KEY = "snaplist-look";
+  var LOOKS = {
+    palette: [["forest", "Forest", "#2f6f4f"], ["ocean", "Ocean", "#1f5fa8"], ["plum", "Plum", "#6d3fa0"], ["rose", "Rose", "#a3305f"], ["graphite", "Graphite", "#3a424a"]],
+    style: [["soft", "Soft"], ["compact", "Compact"], ["sharp", "Sharp"]]
+  };
+  var look = { palette: "forest", style: "soft" };
+  try {
+    var savedLook = JSON.parse(localStorage.getItem(LOOK_KEY)) || {};
+    Object.keys(LOOKS).forEach(function (k) {
+      if (LOOKS[k].some(function (o) { return o[0] === savedLook[k]; })) look[k] = savedLook[k];
+    });
+  } catch (e) {}
+
+  function applyLook() {
+    var root = document.documentElement;
+    root.setAttribute("data-palette", look.palette);
+    root.setAttribute("data-style", look.style);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    LOOKS.palette.forEach(function (o) { if (o[0] === look.palette && meta) meta.content = o[2]; });
+  }
+  applyLook();
+
+  function openLook() {
+    function group(key, label) {
+      return '<div class="fld"><span class="lab">' + label + '</span><div class="opts">' +
+        LOOKS[key].map(function (o) {
+          var on = look[key] === o[0];
+          return '<button type="button" class="opt' + (on ? " on" : "") + '" aria-pressed="' + on + '" data-k="' + key + '" data-v="' + o[0] + '">' +
+            (o[2] ? '<i class="swatch" style="background:' + o[2] + '"></i>' : "") + o[1] + '</button>';
+        }).join("") + '</div></div>';
+    }
+    openSheet('<h2>Style &amp; colors</h2>' + group("palette", "Palette") + group("style", "Style") +
+      '<div class="sheetActions"><button type="button" class="btn primary" id="lookDone">Done</button></div>',
+      function (panel) {
+        panel.onclick = function (e) {
+          var b = e.target.closest("[data-k]");
+          if (!b) return;
+          var k = b.getAttribute("data-k");
+          look[k] = b.getAttribute("data-v");
+          applyLook();
+          try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (err) {}
+          panel.querySelectorAll('[data-k="' + k + '"]').forEach(function (x) {
+            x.classList.toggle("on", x === b);
+            x.setAttribute("aria-pressed", x === b);
+          });
+        };
+        $("lookDone").onclick = closeOverlay;
       });
   }
 

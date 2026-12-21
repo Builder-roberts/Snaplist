@@ -1,7 +1,7 @@
 // Keeps the app opening offline. Network first, so updates to the page arrive
 // as soon as you are online; falls back to the saved copy when you are not.
-var CACHE = "snaplist-v4";
-var ASSETS = ["./", "./index.html", "./style.css?v=2", "./script.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+var CACHE = "snaplist-v5";
+var ASSETS = ["./", "./index.html", "./style.css?v=3", "./script.js?v=3", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: "reload" }); })); }).then(function () { return self.skipWaiting(); }));
