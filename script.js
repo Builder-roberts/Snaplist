@@ -57,6 +57,9 @@
   var ACT = {};          // task id -> latest activity time (own, or anything beneath it)
   var lastSig = "";
   var drag = null;
+  var query = "";        // search text (not saved)
+  var focus = null;      // { id, start } for the focus timer; start is 0 until Start is pressed
+  var focusTimer = null;
 
   function fresh() { return { tasks: [], tags: [], schedules: [] }; }
   function load() {
@@ -482,7 +485,30 @@
     else return byRecent;
     return function (a, b) { return main(a, b) || byRecent(a, b); };
   }
-  function matchesFilter(t) { return !settings.tag || t.tags.indexOf(settings.tag) >= 0; }
+  function hasText(t, q) {
+    if ((t.title || "").toLowerCase().indexOf(q) >= 0) return true;
+    return t.tags.some(function (id) { var g = tagById(id); return g && g.name.toLowerCase().indexOf(q) >= 0; });
+  }
+  function matchesFilter(t) {
+    if (settings.tag && t.tags.indexOf(settings.tag) < 0) return false;
+    if (!query) return true;
+    var q = query.toLowerCase();
+    return hasText(t, q) || descendants(t.id).some(function (k) { return hasText(k, q); });
+  }
+  function statsHtml() {
+    var done = state.tasks.filter(function (t) { return !t.parent && t.done; });
+    if (!done.length) return "";
+    var today = startOfDay(Date.now()).getTime(), DAY = 86400000, days = {};
+    done.forEach(function (t) { days[startOfDay(t.done).getTime()] = 1; });
+    var week = done.filter(function (t) { return t.done >= today - 6 * DAY; }).length;
+    var d = days[today] ? today : today - DAY, streak = 0;
+    while (days[d]) { streak++; d -= DAY; }
+    var avg = done.reduce(function (a, t) { return a + (t.done - t.created); }, 0) / done.length;
+    var foc = state.tasks.reduce(function (a, t) { return a + (t.focus || 0); }, 0);
+    function tile(v, l) { return '<div class="stat"><b>' + v + '</b><span>' + l + '</span></div>'; }
+    return '<div class="stats">' + tile(week, "Done, last 7 days") + tile(streak + (streak === 1 ? " day" : " days"), "Streak") +
+      tile(dur(avg), "Average time to finish") + tile(foc ? dur(foc) : "&ndash;", "Time focused") + '</div>';
+  }
   function openTops() { return state.tasks.filter(function (t) { return !t.parent && !t.done; }); }
   function visibleTops() { return openTops().filter(matchesFilter).sort(comparator(settings.sort)); }
   // Subtasks follow the chosen sort inside their card; steps taken on the task come after them.
@@ -751,11 +777,11 @@
     var html = "";
     if (tab === "todo") {
       if (!all.length) html = '<div class="empty"><b>Nothing here yet</b>Tap + and take a picture of what needs doing.</div>';
-      else if (!tops.length) html = '<div class="empty"><b>Nothing with this tag</b>Pick another tag, or All.</div>';
+      else if (!tops.length) html = '<div class="empty"><b>' + (query ? "No matches" : "Nothing with this tag") + '</b>' + (query ? "Try another word, or clear the search." : "Pick another tag, or All.") + '</div>';
       else tops.forEach(function (t) { html += cardFor(t); });
     } else {
       if (!hist.length) html = '<div class="empty"><b>No finished tasks yet</b>Finished tasks show up here with their before and after.</div>';
-      else hist.forEach(function (t) { html += histFor(t); });
+      else { html += statsHtml(); hist.forEach(function (t) { html += histFor(t); }); }
     }
     view.innerHTML = html;
     lastSig = overdueSig();
@@ -1072,13 +1098,47 @@
       });
   }
 
+  // ---------- Focus timer ----------
+  var focusBar = document.createElement("div");
+  focusBar.id = "focusBar"; focusBar.hidden = true;
+  document.body.appendChild(focusBar);
+  function clockText() {
+    var s = Math.floor((Date.now() - focus.start) / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+    return (h ? h + ":" + pad2(m) : m) + ":" + pad2(s % 60);
+  }
+  function renderFocus() {
+    if (!focus) { focusBar.hidden = true; return; }
+    var t = find(focus.id), name = t && t.title ? esc(t.title) : "this one";
+    focusBar.hidden = false;
+    focusBar.innerHTML = focus.start
+      ? '<span class="clock" id="fClock">' + clockText() + '</span><span>On <b>' + name + '</b></span><button type="button" class="btn primary" data-f="stop">Stop</button>'
+      : '<span>Start on <b>' + name + '</b>?</span><button type="button" class="btn primary" data-f="start">Start timer</button><button type="button" class="fx" data-f="close" aria-label="Dismiss">&times;</button>';
+  }
+  focusBar.onclick = function (e) {
+    var b = e.target.closest("[data-f]");
+    if (!b || !focus) return;
+    var a = b.getAttribute("data-f");
+    if (a === "start") {
+      focus.start = Date.now();
+      focusTimer = setInterval(function () { var c = $("fClock"); if (c && focus) c.textContent = clockText(); }, 1000);
+      renderFocus();
+    } else if (a === "stop") {
+      var ms = Date.now() - focus.start, t = find(focus.id);
+      clearInterval(focusTimer);
+      if (t) { t.focus = (t.focus || 0) + ms; save(); }
+      toast("Logged " + dur(ms) + ".");
+      focus = null; renderFocus(); render();
+    } else { focus = null; renderFocus(); }
+  };
+
   // ---------- Style and palette ----------
   var LOOK_KEY = "snaplist-look";
   var LOOKS = {
     palette: [["forest", "Forest", "#2f6f4f"], ["ocean", "Ocean", "#1f5fa8"], ["plum", "Plum", "#6d3fa0"], ["rose", "Rose", "#a3305f"], ["graphite", "Graphite", "#3a424a"]],
-    style: [["soft", "Soft"], ["compact", "Compact"], ["sharp", "Sharp"]]
+    style: [["soft", "Soft"], ["compact", "Compact"], ["sharp", "Sharp"]],
+    mode: [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]
   };
-  var look = { palette: "forest", style: "soft" };
+  var look = { palette: "forest", style: "soft", mode: "auto" };
   try {
     var savedLook = JSON.parse(localStorage.getItem(LOOK_KEY)) || {};
     Object.keys(LOOKS).forEach(function (k) {
@@ -1090,6 +1150,7 @@
     var root = document.documentElement;
     root.setAttribute("data-palette", look.palette);
     root.setAttribute("data-style", look.style);
+    if (look.mode === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", look.mode);
     var meta = document.querySelector('meta[name="theme-color"]');
     LOOKS.palette.forEach(function (o) { if (o[0] === look.palette && meta) meta.content = o[2]; });
   }
@@ -1104,7 +1165,7 @@
             (o[2] ? '<i class="swatch" style="background:' + o[2] + '"></i>' : "") + o[1] + '</button>';
         }).join("") + '</div></div>';
     }
-    openSheet('<h2>Style &amp; colors</h2>' + group("palette", "Palette") + group("style", "Style") +
+    openSheet('<h2>Style &amp; colors</h2>' + group("mode", "Appearance") + group("palette", "Palette") + group("style", "Style") +
       '<div class="sheetActions"><button type="button" class="btn primary" id="lookDone">Done</button></div>',
       function (panel) {
         panel.onclick = function (e) {
@@ -1216,6 +1277,7 @@
       setTimeout(function () { el.classList.remove("pulse"); }, 2000);
     }
     toast("Do this one.");
+    if (!focus || !focus.start) { focus = { id: t.id, start: 0 }; renderFocus(); }
   }
 
   // ---------- Drag to reorder (Manual sort) ----------
@@ -1307,6 +1369,7 @@
   $("pickBtn").addEventListener("click", pickOne);
   $("undoBtn").addEventListener("click", undo);
   $("menuBtn").addEventListener("click", openMenu);
+  $("q").addEventListener("input", function (e) { query = e.target.value.trim(); render(); });
   $("toastUndo").addEventListener("click", undo);
   $("picIn").addEventListener("change", function (e) { onPicked(e.target, "image"); });
   $("importIn").addEventListener("change", function (e) {
