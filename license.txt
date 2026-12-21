@@ -1,0 +1,7 @@
+Copyright (c) 2026 Mason Roberts. All rights reserved.
+
+No permission is granted to use, copy, modify, or distribute this
+software or its source code without a paid license from the
+copyright holder.
+
+For licensing, contact: masonrobertsaz@gmail.com
