@@ -28,6 +28,7 @@
     trash: svg('<path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>'),
     pencil: svg('<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>'),
     grip: svg('<circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/>', 22),
+    play: svg('<path d="M8 5v14l11-7z"/>', 18),
     check: svg('<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>', 24),
     camera: svg('<path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>', 22),
     large: svg('<rect x="4" y="4" width="16" height="16" rx="2"/>'),
@@ -645,7 +646,10 @@
       h += '</div>';
     }
     var label = open ? "Finish " + open + " subtask" + (open > 1 ? "s" : "") + " first" : "Complete";
-    h += '<div class="actions"><div class="split">' +
+    var timing = focus && focus.start && focus.id === t.id;
+    h += '<div class="actions">' +
+      btn("start", t.id, timing ? "Timing&hellip;" : '<span class="ic">' + ICON.play + '</span>Start', !!timing, true) +
+      '<div class="split">' +
       btn("done", t.id, label, open > 0, open === 0) +
       btn("step", t.id, "+ Step", false, false) + '</div>' +
       btn("sub", t.id, "+ Subtask", false, false) +
@@ -666,6 +670,7 @@
       '<div class="stitle' + (t.title ? "" : " none") + '">' + (t.title ? esc(t.title) : "Added " + ago(t.created)) + '</div>' +
       (pills ? '<div class="pills">' + pills + '</div>' : "") +
       '<div class="sact">' +
+      '<button class="qbtn primary" data-act="start" data-id="' + t.id + '" aria-label="Start timer">' + ICON.play + '</button>' +
       '<button class="qbtn primary" data-act="done" data-id="' + t.id + '" aria-label="Complete">' + ICON.check + '</button>' +
       '<button class="qbtn" data-act="step" data-id="' + t.id + '" aria-label="Add step photo">' + ICON.camera + '</button>' +
       '</div></div></article>';
@@ -1079,7 +1084,7 @@
   function openMenu() {
     openSheet('<h2>Menu</h2><div class="menuList">' +
       '<button type="button" class="menuItem" data-m="tags">Manage tags</button>' +
-      '<button type="button" class="menuItem" data-m="look">Style &amp; colors</button>' +
+      '<button type="button" class="menuItem" data-m="look">Settings</button>' +
       '<button type="button" class="menuItem" data-m="export">Export backup</button>' +
       '<button type="button" class="menuItem" data-m="import">Import backup</button></div>' +
       '<p class="hintline">Everything lives on this phone only. A backup file includes your photos, so it can get large.</p>' +
@@ -1114,14 +1119,19 @@
       ? '<span class="clock" id="fClock">' + clockText() + '</span><span>On <b>' + name + '</b></span><button type="button" class="btn primary" data-f="stop">Stop</button>'
       : '<span>Start on <b>' + name + '</b>?</span><button type="button" class="btn primary" data-f="start">Start timer</button><button type="button" class="fx" data-f="close" aria-label="Dismiss">&times;</button>';
   }
+  function startFocus(id) {
+    if (focus && focus.start) { toast("A timer is already running. Stop it first."); return; }
+    focus = { id: id, start: Date.now() };
+    clearInterval(focusTimer);
+    focusTimer = setInterval(function () { var c = $("fClock"); if (c && focus) c.textContent = clockText(); }, 1000);
+    renderFocus(); render();
+  }
   focusBar.onclick = function (e) {
     var b = e.target.closest("[data-f]");
     if (!b || !focus) return;
     var a = b.getAttribute("data-f");
     if (a === "start") {
-      focus.start = Date.now();
-      focusTimer = setInterval(function () { var c = $("fClock"); if (c && focus) c.textContent = clockText(); }, 1000);
-      renderFocus();
+      startFocus(focus.id);
     } else if (a === "stop") {
       var ms = Date.now() - focus.start, t = find(focus.id);
       clearInterval(focusTimer);
@@ -1138,18 +1148,23 @@
     style: [["soft", "Soft"], ["compact", "Compact"], ["sharp", "Sharp"]],
     mode: [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]
   };
-  var look = { palette: "forest", style: "soft", mode: "auto" };
+  // Details people may prefer not to see on their tasks. Hidden, never deleted.
+  var HIDES = [["weight", "Difficulty dots"], ["priority", "Priority"], ["late", "Overdue warnings"], ["age", "\u201cAdded 2 days ago\u201d line"], ["stats", "History stats"]];
+  var look = { palette: "forest", style: "soft", mode: "auto", hide: [] };
   try {
     var savedLook = JSON.parse(localStorage.getItem(LOOK_KEY)) || {};
     Object.keys(LOOKS).forEach(function (k) {
       if (LOOKS[k].some(function (o) { return o[0] === savedLook[k]; })) look[k] = savedLook[k];
     });
+    if (Array.isArray(savedLook.hide)) look.hide = savedLook.hide.filter(function (k) { return HIDES.some(function (h) { return h[0] === k; }); });
   } catch (e) {}
+  function saveLook() { try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (err) {} }
 
   function applyLook() {
     var root = document.documentElement;
     root.setAttribute("data-palette", look.palette);
     root.setAttribute("data-style", look.style);
+    root.setAttribute("data-hide", look.hide.join(" "));
     if (look.mode === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", look.mode);
     var meta = document.querySelector('meta[name="theme-color"]');
     LOOKS.palette.forEach(function (o) { if (o[0] === look.palette && meta) meta.content = o[2]; });
@@ -1165,7 +1180,11 @@
             (o[2] ? '<i class="swatch" style="background:' + o[2] + '"></i>' : "") + o[1] + '</button>';
         }).join("") + '</div></div>';
     }
-    openSheet('<h2>Style &amp; colors</h2>' + group("mode", "Appearance") + group("palette", "Palette") + group("style", "Style") +
+    openSheet('<h2>Settings</h2>' + '<div class="fld"><span class="lab">Show on tasks</span><p class="hint">Turn off anything you already know and would rather not be reminded of. It stays saved, just hidden.</p>' +
+      HIDES.map(function (h) {
+        return '<label class="chk"><input type="checkbox" data-hide="' + h[0] + '"' + (look.hide.indexOf(h[0]) < 0 ? " checked" : "") + '> ' + h[1] + '</label>';
+      }).join("") + '</div>' +
+      group("mode", "Appearance") + group("palette", "Palette") + group("style", "Style") +
       '<div class="sheetActions"><button type="button" class="btn primary" id="lookDone">Done</button></div>',
       function (panel) {
         panel.onclick = function (e) {
@@ -1174,11 +1193,19 @@
           var k = b.getAttribute("data-k");
           look[k] = b.getAttribute("data-v");
           applyLook();
-          try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (err) {}
+          saveLook();
           panel.querySelectorAll('[data-k="' + k + '"]').forEach(function (x) {
             x.classList.toggle("on", x === b);
             x.setAttribute("aria-pressed", x === b);
           });
+        };
+        panel.onchange = function (e) {
+          var c = e.target.closest("[data-hide]");
+          if (!c) return;
+          var k = c.getAttribute("data-hide");
+          look.hide = look.hide.filter(function (x) { return x !== k; });
+          if (!c.checked) look.hide.push(k);
+          applyLook(); saveLook();
         };
         $("lookDone").onclick = closeOverlay;
       });
@@ -1427,6 +1454,7 @@
     var t = find(id);
     if (!t) return;
 
+    if (act === "start") { startFocus(id); return; }
     if (act === "done") {
       if (t.done) return;
       if (openKids(t.id) > 0) {

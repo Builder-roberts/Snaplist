@@ -365,3 +365,16 @@ button:not(:disabled):active { filter: brightness(.92); }
 .stat b { display: block; font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .stat span { font-size: 12px; color: var(--muted); }
 :root[data-style="sharp"] :is(.stat, #q, #focusBar, #focusBar .btn) { border-radius: 3px; }
+
+/* ---------- Start button, optional details ---------- */
+.btn .ic { display: inline-flex; vertical-align: -4px; margin-right: 6px; }
+.chk { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; }
+.chk input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+.hint { margin: 2px 0 6px; color: var(--muted); font-size: 13px; }
+:root[data-hide~="weight"] .pill.wt,
+:root[data-hide~="priority"] .pill.pri,
+:root[data-hide~="late"] .pill.late,
+:root[data-hide~="age"] .metaLine,
+:root[data-hide~="stats"] .stats { display: none; }
+:root[data-hide~="late"] .task.is-late { border-color: transparent; box-shadow: var(--lift); }
+:root[data-hide~="late"] .sub.is-late .thumb { box-shadow: none; }
