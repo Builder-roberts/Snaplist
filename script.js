@@ -61,6 +61,7 @@
   var query = "";        // search text (not saved)
   var focus = null;      // { id, start } for the focus timer; start is 0 until Start is pressed
   var focusTimer = null;
+  var selecting = false, picked = {};   // History multi-select for export
 
   function fresh() { return { tasks: [], tags: [], schedules: [] }; }
   function load() {
@@ -253,6 +254,7 @@
   function stamp(ts) {
     return new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
+  function tookText(t) { return t.focus ? "worked " + dur(t.focus) : "took " + dur(t.done - t.created); }
   function dur(ms) {
     var m = Math.round(ms / 60000);
     if (m < 1) return "under a minute";
@@ -654,7 +656,7 @@
       btn("step", t.id, "+ Step", false, false) + '</div>' +
       btn("sub", t.id, "+ Subtask", false, false) +
       (collapsible ? btn("collapse", t.id, "Show less", false, false) : "") +
-      editBtn(t.id) + delBtn(t.id) + '</div>';
+      editBtn(t.id) + '<button type="button" class="btn danger" data-act="del" data-id="' + t.id + '"><span class="ic">' + ICON.trash + '</span>Delete</button></div>';
     return h + '</div></article>';
   }
 
@@ -665,7 +667,8 @@
     var pills = pillsFor(t, "dots");
     if (subs.length) pills += '<span class="pill">' + (subs.length - open) + "/" + subs.length + '</span>';
     return '<article class="task small' + (overdueMs(t) ? " is-late" : "") + '" data-tid="' + t.id + '" data-collapsed="1">' +
-      '<div class="pic">' + media(t.current || t.before, "hero", false) + grip(t) + '</div>' +
+      '<div class="pic">' + media(t.current || t.before, "hero", false) + grip(t) +
+      '<button type="button" class="qdel" data-act="del" data-id="' + t.id + '" aria-label="Delete">' + ICON.trash + '</button></div>' +
       '<div class="sbody">' +
       '<div class="stitle' + (t.title ? "" : " none") + '">' + (t.title ? esc(t.title) : "Added " + ago(t.created)) + '</div>' +
       (pills ? '<div class="pills">' + pills + '</div>' : "") +
@@ -705,7 +708,7 @@
       '<div class="cell">' + media(t.after, "half") + '<span class="tag">After</span></div></div>' +
       '<div class="body">' + (t.title ? '<div class="ttl">' + esc(t.title) + '</div>' : "") +
       (pills ? '<div class="pills">' + pills + '</div>' : "") +
-      '<div class="metaLine">Done ' + stamp(t.done) + ' &middot; took ' + dur(t.done - t.created) + '</div>';
+      '<div class="metaLine">Done ' + stamp(t.done) + ' &middot; ' + tookText(t) + '</div>';
     if (ks.length) {
       h += '<div class="subs">';
       ks.forEach(function (k) { h += k.step ? subDone(k) : subGroup(k, false); });
@@ -727,7 +730,7 @@
     return '<article class="task row hist" data-tid="' + t.id + '" data-collapsed="1">' +
       '<div class="hpair">' + media(t.before, "hm", false) + media(t.after, "hm", false) + '</div>' +
       '<div class="rbody"><div class="rtitle' + (t.title ? "" : " none") + '">' + (t.title ? esc(t.title) : "Done " + stamp(t.done)) + '</div>' +
-      '<div class="metaLine">' + (t.title ? stamp(t.done) + " &middot; " : "") + "took " + dur(t.done - t.created) + '</div></div></article>';
+      '<div class="metaLine">' + (t.title ? stamp(t.done) + " &middot; " : "") + tookText(t) + '</div></div></article>';
   }
   function histFor(t) {
     if (settings.view === "large" || expanded[t.id]) return historyLarge(t);
@@ -774,6 +777,7 @@
     $("cnt").textContent = all.length ? "(" + all.length + ")" : "";
     var btns = document.querySelectorAll("#tabs button");
     for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", btns[i].getAttribute("data-tab") === tab);
+    if (tab === "todo" && selecting) { selecting = false; picked = {}; updateSelBar(); }
     $("fabs").hidden = (tab !== "todo");
     renderToolbar();
 
@@ -786,7 +790,13 @@
       else tops.forEach(function (t) { html += cardFor(t); });
     } else {
       if (!hist.length) html = '<div class="empty"><b>No finished tasks yet</b>Finished tasks show up here with their before and after.</div>';
-      else { html += statsHtml(); hist.forEach(function (t) { html += histFor(t); }); }
+      else {
+        histIds = hist.map(function (t) { return t.id; });
+        html += (selecting ? "" : '<div class="selTop"><button type="button" class="btn" data-sel="start">Select &amp; export</button></div>') + statsHtml();
+        hist.forEach(function (t) {
+          html += selecting ? '<div class="pickWrap' + (picked[t.id] ? " picked" : "") + '" data-pick="' + t.id + '"><span class="chkdot"></span>' + histFor(t) + '</div>' : histFor(t);
+        });
+      }
     }
     view.innerHTML = html;
     lastSig = overdueSig();
@@ -1103,43 +1113,211 @@
       });
   }
 
-  // ---------- Focus timer ----------
+  // ---------- Select and export ----------
+  var selBar = null, histIds = [];
+  function pickedIds() { return Object.keys(picked).filter(function (k) { return picked[k]; }); }
+  function updateSelBar() {
+    if (!selBar) return;
+    selBar.hidden = !selecting;
+    if (!selecting) return;
+    var n = pickedIds().length;
+    selBar.innerHTML = '<span class="cnt">' + n + ' selected</span>' +
+      '<button type="button" class="btn" data-sel="all">All</button>' +
+      '<button type="button" class="btn primary" data-sel="export"' + (n ? "" : " disabled") + '>Export</button>' +
+      '<button type="button" class="fx" data-sel="cancel" aria-label="Cancel">&times;</button>';
+  }
+  function setSelecting(on) { selecting = on; if (!on) picked = {}; updateSelBar(); render(); }
+  selBar = document.createElement("div");
+  selBar.id = "selBar"; selBar.hidden = true;
+  document.body.appendChild(selBar);
+  document.addEventListener("click", function (e) {
+    var s = e.target.closest("[data-sel]");
+    if (s) {
+      e.stopPropagation();
+      var a = s.getAttribute("data-sel");
+      if (a === "start") setSelecting(true);
+      else if (a === "cancel") setSelecting(false);
+      else if (a === "all") {
+        var every = histIds.every(function (id) { return picked[id]; });
+        histIds.forEach(function (id) { picked[id] = !every; });
+        updateSelBar(); render();
+      } else if (a === "export") exportSelected();
+      return;
+    }
+    var pw = selecting && e.target.closest("[data-pick]");
+    if (pw) {
+      e.preventDefault(); e.stopPropagation();
+      var id = pw.getAttribute("data-pick");
+      picked[id] = !picked[id];
+      pw.classList.toggle("picked", !!picked[id]);
+      updateSelBar();
+    }
+  }, true);
+
+  function blobToData(blob) {
+    return new Promise(function (res) {
+      var r = new FileReader();
+      r.onload = function () { res(r.result); };
+      r.onerror = function () { res(""); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function exImg(m, cls) {
+    var rec = m && mediaMap[m.id];
+    if (!rec) return Promise.resolve('<div class="' + cls + ' none">No photo</div>');
+    if (rec.kind === "video") return Promise.resolve('<div class="' + cls + ' none">Video (not included)</div>');
+    return blobToData(rec.blob).then(function (u) { return '<img class="' + cls + '" src="' + u + '" alt="">'; });
+  }
+  function fullDate(ts) { return new Date(ts).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); }
+  function exWorked(k) { return k.focus ? "Time worked: <b>" + dur(k.focus) + "</b>" : "Not timed"; }
+
+  function exportTask(t) {
+    var ks = kids(t.id), subs = ks.filter(function (k) { return !k.step; }), steps = ks.filter(function (k) { return k.step; });
+    var tags = t.tags.map(function (id) { var g = tagById(id); return g ? esc(g.name) : ""; }).filter(Boolean).join(", ");
+    return Promise.all([
+      exImg(t.before, "big"), exImg(t.after, "big"),
+      Promise.all(subs.map(function (k) {
+        return Promise.all([exImg(k.before, "sm"), exImg(k.after, "sm")]).then(function (p) {
+          return '<div class="sub">' + p[0] + '<span class="arr">&rarr;</span>' + p[1] + '<div><b>' + (k.title ? esc(k.title) : "Subtask") + '</b><br>' +
+            (k.done ? (k.focus ? "Worked " + dur(k.focus) : "Elapsed " + dur(k.done - k.created)) + " &middot; done " + fullDate(k.done) : "Not finished") + '</div></div>';
+        });
+      })),
+      Promise.all(steps.map(function (k) {
+        return exImg(k.after, "sm").then(function (img) { return '<div class="sub">' + img + '<div>Step photo<br>' + fullDate(k.done) + '</div></div>'; });
+      }))
+    ]).then(function (p) {
+      return '<section class="task"><h2>' + (t.title ? esc(t.title) : "Untitled task") + '</h2>' +
+        (tags ? '<p class="tags">' + tags + '</p>' : "") +
+        '<div class="pair"><figure>' + p[0] + '<figcaption>Before</figcaption></figure><figure>' + p[1] + '<figcaption>After</figcaption></figure></div>' +
+        '<table class="facts"><tr><th>' + (t.focus ? "Time worked" : "Time worked") + '</th><td>' + (t.focus ? '<b>' + dur(t.focus) + '</b>' : "Not timed") + '</td></tr>' +
+        '<tr><th>Added</th><td>' + fullDate(t.created) + '</td></tr>' +
+        '<tr><th>Completed</th><td>' + fullDate(t.done) + '</td></tr>' +
+        '<tr><th>Elapsed, added to done</th><td>' + dur(t.done - t.created) + '</td></tr></table>' +
+        (p[2].length ? '<h3>Subtasks</h3><div class="subs">' + p[2].join("") + '</div>' : "") +
+        (p[3].length ? '<h3>Steps along the way</h3><div class="subs">' + p[3].join("") + '</div>' : "") + '</section>';
+    });
+  }
+  function exportSelected() {
+    var tasks = pickedIds().map(find).filter(Boolean).sort(function (a, b) { return a.done - b.done; });
+    if (!tasks.length) return;
+    toast("Preparing your export\u2026");
+    var worked = 0;
+    tasks.forEach(function (t) { worked += t.focus || 0; descendants(t.id).forEach(function (k) { worked += k.focus || 0; }); });
+    Promise.all(tasks.map(exportTask)).then(function (parts) {
+      var css = 'body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f3f5f4;color:#16201a}main{max-width:760px;margin:0 auto;padding:24px 16px}' +
+        'h1{margin:0 0 4px}.meta{color:#58645d;margin:0 0 16px}.task{background:#fff;border:1px solid #d9e0db;border-radius:14px;padding:18px;margin:18px 0;break-inside:avoid}' +
+        '.task h2{margin:0 0 4px;font-size:22px}.tags{margin:0 0 10px;color:#58645d;font-size:13px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}' +
+        'figure{margin:0}figcaption{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#58645d;margin-top:4px}' +
+        'img.big,div.big{width:100%;height:240px;object-fit:cover;border-radius:10px;background:#e6ebe8}.none{display:flex;align-items:center;justify-content:center;color:#58645d;font-size:13px}' +
+        '.facts{border-collapse:collapse;width:100%;margin-top:6px}.facts th{text-align:left;font-weight:600;color:#58645d;padding:6px 12px 6px 0;width:42%}.facts td{padding:6px 0}' +
+        'h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#58645d;margin:18px 0 4px}.subs{border-left:3px solid #d9e0db;padding-left:12px}' +
+        '.sub{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}img.sm,div.sm{width:56px;height:56px;object-fit:cover;border-radius:6px;background:#e6ebe8;flex:none;font-size:9px;text-align:center}' +
+        '.arr{color:#58645d}button{font:inherit;padding:8px 14px;border-radius:99px;border:0;background:#2f6f4f;color:#fff;cursor:pointer}@media print{body{background:#fff}.noprint{display:none}}';
+      var html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Snap List export</title><style>' + css + '</style></head><body><main>' +
+        '<h1>Completed tasks</h1><p class="meta">' + tasks.length + (tasks.length === 1 ? " task" : " tasks") + ' &middot; total time worked: ' + (worked ? dur(worked) : "none timed") +
+        ' &middot; exported ' + fullDate(Date.now()) + '</p><p class="noprint"><button onclick="window.print()">Print / Save as PDF</button></p>' + parts.join("") + '</main></body></html>';
+      var a = document.createElement("a"), d = new Date();
+      a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      a.download = "snaplist-export-" + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + ".html";
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+      toast("Exported " + tasks.length + (tasks.length === 1 ? " task." : " tasks."));
+      setSelecting(false);
+    }).catch(function () { toast("Couldn\u2019t build the export."); });
+  }
+
+  // ---------- Focus timer (stopwatch or countdown) ----------
+  var FOCUS_KEY = "snaplist-focus";
   var focusBar = document.createElement("div");
   focusBar.id = "focusBar"; focusBar.hidden = true;
   document.body.appendChild(focusBar);
-  function clockText() {
-    var s = Math.floor((Date.now() - focus.start) / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  function saveFocus() {
+    try { if (focus && focus.start) localStorage.setItem(FOCUS_KEY, JSON.stringify(focus)); else localStorage.removeItem(FOCUS_KEY); } catch (e) {}
+  }
+  function mmss(ms) {
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
     return (h ? h + ":" + pad2(m) : m) + ":" + pad2(s % 60);
+  }
+  function clockText() {
+    var el = Date.now() - focus.start;
+    if (!focus.limit) return mmss(el);
+    return el < focus.limit ? mmss(focus.limit - el) : "+" + mmss(el - focus.limit);
   }
   function renderFocus() {
     if (!focus) { focusBar.hidden = true; return; }
     var t = find(focus.id), name = t && t.title ? esc(t.title) : "this one";
     focusBar.hidden = false;
-    focusBar.innerHTML = focus.start
-      ? '<span class="clock" id="fClock">' + clockText() + '</span><span>On <b>' + name + '</b></span><button type="button" class="btn primary" data-f="stop">Stop</button>'
-      : '<span>Start on <b>' + name + '</b>?</span><button type="button" class="btn primary" data-f="start">Start timer</button><button type="button" class="fx" data-f="close" aria-label="Dismiss">&times;</button>';
+    focusBar.className = focus.fired ? "up" : "";
+    focusBar.innerHTML = !focus.start
+      ? '<span>Start on <b>' + name + '</b>?</span><button type="button" class="btn primary" data-f="start">Start timer</button><button type="button" class="fx" data-f="close" aria-label="Dismiss">&times;</button>'
+      : '<span class="clock" id="fClock">' + clockText() + '</span><span>' + (focus.fired ? "Time\u2019s up on " : focus.limit ? "Time left on " : "On ") + '<b>' + name + '</b></span>' +
+        (focus.fired ? '<button type="button" class="btn" data-f="more">+5 min</button>' : "") + '<button type="button" class="btn primary" data-f="stop">Stop</button>';
   }
-  function startFocus(id) {
+  function tickFocus() {
+    if (!focus || !focus.start) return;
+    if (focus.limit && !focus.fired && Date.now() - focus.start >= focus.limit) {
+      focus.fired = true; saveFocus(); renderFocus();
+      try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
+      var t = find(focus.id);
+      toast("Time\u2019s up!");
+      if (document.hidden && noteOn()) showNote("Time\u2019s up", (t && t.title) || "Your timer finished.", "timer");
+      return;
+    }
+    var c = $("fClock"); if (c) c.textContent = clockText();
+  }
+  function startFocus(id, limit) {
     if (focus && focus.start) { toast("A timer is already running. Stop it first."); return; }
-    focus = { id: id, start: Date.now() };
+    focus = { id: id, start: Date.now(), limit: limit || 0, fired: false };
+    saveFocus();
     clearInterval(focusTimer);
-    focusTimer = setInterval(function () { var c = $("fClock"); if (c && focus) c.textContent = clockText(); }, 1000);
+    focusTimer = setInterval(tickFocus, 1000);
     renderFocus(); render();
+  }
+  function openTimerSheet(id) {
+    if (focus && focus.start) { toast("A timer is already running. Stop it first."); return; }
+    openSheet('<h2>Start timer</h2><div class="fld"><div class="opts"><button type="button" class="opt" data-m="0">Stopwatch</button>' +
+      [5, 10, 15, 25, 45, 60].map(function (m) { return '<button type="button" class="opt" data-m="' + m + '">' + m + ' min</button>'; }).join("") + '</div></div>' +
+      '<div class="fld"><span class="lab">Custom length</span><div class="rrow"><input type="number" id="tCustom" min="1" max="600" inputmode="numeric" placeholder="Minutes"> <button type="button" class="btn primary" id="tGo">Start</button></div></div>',
+      function (panel) {
+        panel.onclick = function (e) {
+          var b = e.target.closest("[data-m]");
+          if (!b) return;
+          closeOverlay(); startFocus(id, (+b.getAttribute("data-m")) * 60000);
+        };
+        $("tGo").onclick = function () {
+          var m = parseInt($("tCustom").value, 10);
+          if (!(m > 0)) { $("tCustom").focus(); return; }
+          closeOverlay(); startFocus(id, Math.min(m, 600) * 60000);
+        };
+      });
   }
   focusBar.onclick = function (e) {
     var b = e.target.closest("[data-f]");
     if (!b || !focus) return;
     var a = b.getAttribute("data-f");
-    if (a === "start") {
-      startFocus(focus.id);
+    if (a === "start") startFocus(focus.id, 0);
+    else if (a === "more") {
+      focus.limit = Math.max(focus.limit, Date.now() - focus.start) + 5 * 60000;
+      focus.fired = false; saveFocus(); renderFocus();
     } else if (a === "stop") {
       var ms = Date.now() - focus.start, t = find(focus.id);
       clearInterval(focusTimer);
       if (t) { t.focus = (t.focus || 0) + ms; save(); }
       toast("Logged " + dur(ms) + ".");
-      focus = null; renderFocus(); render();
+      focus = null; saveFocus(); renderFocus(); render();
     } else { focus = null; renderFocus(); }
   };
+  (function restoreFocus() {
+    try {
+      var f = JSON.parse(localStorage.getItem(FOCUS_KEY));
+      if (f && f.start && find(f.id)) {
+        focus = f;
+        if (focus.limit && Date.now() - focus.start >= focus.limit) focus.fired = true;
+        focusTimer = setInterval(tickFocus, 1000);
+        renderFocus();
+      }
+    } catch (e) {}
+  })();
 
   // ---------- Style and palette ----------
   var LOOK_KEY = "snaplist-look";
@@ -1184,6 +1362,11 @@
       HIDES.map(function (h) {
         return '<label class="chk"><input type="checkbox" data-hide="' + h[0] + '"' + (look.hide.indexOf(h[0]) < 0 ? " checked" : "") + '> ' + h[1] + '</label>';
       }).join("") + '</div>' +
+'<div class="fld"><span class="lab">Notifications</span>' +
+      '<label class="chk"><input type="checkbox" data-notify' + (noteOn() ? " checked" : "") + (noteSupported() ? "" : " disabled") + '> Notify me when a do-by time arrives</label>' +
+      '<p class="hint" id="nHint">' + (noteSupported()
+        ? "Works while the app is open or running in the background. A phone that has fully closed the app may stay quiet until you open it."
+        : "This browser can\u2019t show notifications. On iPhone, add the app to your Home Screen first.") + '</p></div>' +
       group("mode", "Appearance") + group("palette", "Palette") + group("style", "Style") +
       '<div class="sheetActions"><button type="button" class="btn primary" id="lookDone">Done</button></div>',
       function (panel) {
@@ -1200,6 +1383,24 @@
           });
         };
         panel.onchange = function (e) {
+          if (e.target.hasAttribute("data-notify")) {
+            var box = e.target, hint = $("nHint");
+            var on = function () {
+              try { localStorage.setItem(NOTE_KEY, "1"); } catch (err) {}
+              markDueSeen();
+              showNote("Notifications are on", "You\u2019ll get a nudge when a do-by time arrives.", "welcome");
+            };
+            if (!box.checked) { try { localStorage.removeItem(NOTE_KEY); } catch (err) {} return; }
+            if (Notification.permission === "granted") { on(); return; }
+            Notification.requestPermission().then(function (p) {
+              if (p === "granted") on();
+              else {
+                box.checked = false;
+                hint.textContent = p === "denied" ? "Notifications are blocked. Allow them for this app in your browser or phone settings, then try again." : "Permission wasn\u2019t granted.";
+              }
+            });
+            return;
+          }
           var c = e.target.closest("[data-hide]");
           if (!c) return;
           var k = c.getAttribute("data-hide");
@@ -1454,7 +1655,7 @@
     var t = find(id);
     if (!t) return;
 
-    if (act === "start") { startFocus(id); return; }
+    if (act === "start") { openTimerSheet(id); return; }
     if (act === "done") {
       if (t.done) return;
       if (openKids(t.id) > 0) {
@@ -1496,6 +1697,7 @@
   function tick() {
     var changed = runSchedules();
     if (changed) save();
+    notifyDue();
     var cutoff = Date.now() - UNDO_KEEP_MS, had = undoStack.length;
     undoStack = undoStack.filter(function (e) { return e.t >= cutoff; });
     if (had && !undoStack.length) gcMedia();

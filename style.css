@@ -378,3 +378,21 @@ button:not(:disabled):active { filter: brightness(.92); }
 :root[data-hide~="stats"] .stats { display: none; }
 :root[data-hide~="late"] .task.is-late { border-color: transparent; box-shadow: var(--lift); }
 :root[data-hide~="late"] .sub.is-late .thumb { box-shadow: none; }
+
+/* ---------- Delete, select and export, countdown ---------- */
+.btn.danger { color: var(--late); border-color: var(--late); background: transparent; }
+.qdel { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; z-index: 3; }
+.selTop { margin-bottom: 12px; }
+#selBar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 30; display: flex; align-items: center; gap: 10px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 8px 8px 8px 18px; box-shadow: 0 6px 24px rgba(0,0,0,.22); }
+#selBar[hidden] { display: none; }
+#selBar .cnt { font-weight: 700; white-space: nowrap; }
+#selBar .btn { min-height: 40px; border-radius: 99px; padding: 0 16px; }
+#selBar .fx { border: 0; background: none; color: var(--muted); font-size: 24px; width: 36px; height: 36px; cursor: pointer; }
+.pickWrap { position: relative; }
+.pickWrap .task { margin-bottom: 16px; }
+.chkdot { position: absolute; top: 10px; left: 10px; z-index: 4; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.45); }
+.pickWrap.picked .chkdot { background: var(--accent); }
+.pickWrap.picked .chkdot::after { content: "\2713"; color: var(--accent-ink); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.pickWrap.picked .task { outline: 3px solid var(--accent); outline-offset: -3px; }
+#focusBar.up .clock { color: var(--late); }
+#focusBar .btn:not(.primary) { background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
