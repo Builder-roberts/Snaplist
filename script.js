@@ -254,7 +254,8 @@
   function stamp(ts) {
     return new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   }
-  function tookText(t) { return t.focus ? "worked " + dur(t.focus) : "took " + dur(t.done - t.created); }
+  function workedOf(t) { var n = t.focus || 0; descendants(t.id).forEach(function (k) { n += k.focus || 0; }); return n; }
+  function tookText(t) { var w = workedOf(t); return w ? "worked " + dur(w) : "took " + dur(t.done - t.created); }
   function dur(ms) {
     var m = Math.round(ms / 60000);
     if (m < 1) return "under a minute";
@@ -862,6 +863,7 @@
       if (!t || t.done) return;
       if (openKids(t.id) > 0) { toast("Finish the subtasks first."); return; }
       mutate("Complete task", function () {
+        stopFocusFor(t.id, true);
         t.after = m; t.done = Date.now();
         return t.parent ? "Subtask done." : "Done! Moved to History.";
       });
@@ -1189,10 +1191,10 @@
       return '<section class="task"><h2>' + (t.title ? esc(t.title) : "Untitled task") + '</h2>' +
         (tags ? '<p class="tags">' + tags + '</p>' : "") +
         '<div class="pair"><figure>' + p[0] + '<figcaption>Before</figcaption></figure><figure>' + p[1] + '<figcaption>After</figcaption></figure></div>' +
-        '<table class="facts"><tr><th>' + (t.focus ? "Time worked" : "Time worked") + '</th><td>' + (t.focus ? '<b>' + dur(t.focus) + '</b>' : "Not timed") + '</td></tr>' +
+        '<table class="facts"><tr><th>Time worked</th><td>' + (workedOf(t) ? '<b>' + dur(workedOf(t)) + '</b>' + (workedOf(t) > (t.focus || 0) ? ' <span class="note">incl. ' + dur(workedOf(t) - (t.focus || 0)) + ' on subtasks</span>' : "") : "Not timed") + '</td></tr>' +
         '<tr><th>Added</th><td>' + fullDate(t.created) + '</td></tr>' +
         '<tr><th>Completed</th><td>' + fullDate(t.done) + '</td></tr>' +
-        '<tr><th>Elapsed, added to done</th><td>' + dur(t.done - t.created) + '</td></tr></table>' +
+        '<tr class="mute"><th>Elapsed since added</th><td>' + dur(t.done - t.created) + '</td></tr></table>' +
         (p[2].length ? '<h3>Subtasks</h3><div class="subs">' + p[2].join("") + '</div>' : "") +
         (p[3].length ? '<h3>Steps along the way</h3><div class="subs">' + p[3].join("") + '</div>' : "") + '</section>';
     });
@@ -1212,7 +1214,7 @@
         '.facts{border-collapse:collapse;width:100%;margin-top:6px}.facts th{text-align:left;font-weight:600;color:#58645d;padding:6px 12px 6px 0;width:42%}.facts td{padding:6px 0}' +
         'h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#58645d;margin:18px 0 4px}.subs{border-left:3px solid #d9e0db;padding-left:12px}' +
         '.sub{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}img.sm,div.sm{width:56px;height:56px;object-fit:cover;border-radius:6px;background:#e6ebe8;flex:none;font-size:9px;text-align:center}' +
-        '.arr{color:#58645d}button{font:inherit;padding:8px 14px;border-radius:99px;border:0;background:#2f6f4f;color:#fff;cursor:pointer}@media print{body{background:#fff}.noprint{display:none}}';
+        '.mute th,.mute td,.note{color:#58645d;font-weight:400;font-size:13px}.arr{color:#58645d}button{font:inherit;padding:8px 14px;border-radius:99px;border:0;background:#2f6f4f;color:#fff;cursor:pointer}@media print{body{background:#fff}.noprint{display:none}}';
       var html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Snap List export</title><style>' + css + '</style></head><body><main>' +
         '<h1>Completed tasks</h1><p class="meta">' + tasks.length + (tasks.length === 1 ? " task" : " tasks") + ' &middot; total time worked: ' + (worked ? dur(worked) : "none timed") +
         ' &middot; exported ' + fullDate(Date.now()) + '</p><p class="noprint"><button onclick="window.print()">Print / Save as PDF</button></p>' + parts.join("") + '</main></body></html>';
@@ -1264,6 +1266,15 @@
       return;
     }
     var c = $("fClock"); if (c) c.textContent = clockText();
+  }
+  // Completing a task stops and logs its running timer, so focused time always counts as time worked.
+  function stopFocusFor(id, log) {
+    if (!focus) return;
+    var hit = focus.id === id || descendants(id).some(function (k) { return k.id === focus.id; });
+    if (!hit) return;
+    var ft = find(focus.id);
+    if (focus.start && log && ft) ft.focus = (ft.focus || 0) + (Date.now() - focus.start);
+    clearInterval(focusTimer); focus = null; saveFocus(); renderFocus();
   }
   function startFocus(id, limit) {
     if (focus && focus.start) { toast("A timer is already running. Stop it first."); return; }
@@ -1680,6 +1691,7 @@
       rm[t.id] = true;
       descendants(t.id).forEach(function (x) { rm[x.id] = true; });
       mutate("Delete task", function () {
+        stopFocusFor(t.id, false);
         state.tasks = state.tasks.filter(function (x) { return !rm[x.id]; });
         return "Deleted.";
       });
