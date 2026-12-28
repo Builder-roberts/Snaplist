@@ -1330,6 +1330,39 @@
     } catch (e) {}
   })();
 
+  // ---------- Notifications ----------
+  // Fires when a task's do-by time arrives while the app is open or alive in the background.
+  // Reaching a phone that has the app fully closed needs a push server, which this app does not have.
+  var NOTE_KEY = "snaplist-notify", SEEN_KEY = "snaplist-notified";
+  function noteSupported() { return "Notification" in window; }
+  function noteOn() { try { return localStorage.getItem(NOTE_KEY) === "1" && noteSupported() && Notification.permission === "granted"; } catch (e) { return false; } }
+  function readSeen() { try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || {}; } catch (e) { return {}; } }
+  function showNote(title, body, tag) {
+    var opts = { body: body, tag: tag, icon: "icon-192.png" };
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        navigator.serviceWorker.getRegistration().then(function (reg) {
+          if (reg && reg.showNotification) reg.showNotification(title, opts); else new Notification(title, opts);
+        }).catch(function () {});
+      } else new Notification(title, opts);
+    } catch (e) {}
+  }
+  function markDueSeen() {
+    var seen = readSeen();
+    state.tasks.forEach(function (t) { if (t.due && !t.done && Date.now() > t.due) seen[t.id] = t.due; });
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) {}
+  }
+  function notifyDue() {
+    if (!noteOn()) return;
+    var seen = readSeen(), changed = false;
+    state.tasks.forEach(function (t) {
+      if (!t.due || t.done || Date.now() <= t.due || seen[t.id] === t.due) return;
+      seen[t.id] = t.due; changed = true;
+      if (document.hidden) showNote("Time to start: " + (t.title || "a task"), "Your do-by time has arrived.", "due-" + t.id);
+    });
+    if (changed) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) {} }
+  }
+
   // ---------- Style and palette ----------
   var LOOK_KEY = "snaplist-look";
   var LOOKS = {
