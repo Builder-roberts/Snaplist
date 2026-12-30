@@ -7,7 +7,44 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css?v=7">
-<script src="script.js?v=9" defer></script>
+<script>
+(function () {
+  var boot = window.__snapBoot = { ready: false };
+  function repair() {
+    var jobs = [];
+    if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+    if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+    Promise.all(jobs).catch(function () {}).then(function () { location.replace(location.pathname + "?fresh=" + Date.now()); });
+  }
+  function saveCopy() {
+    try {
+      var o = {};
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf("snaplist") === 0) o[k] = localStorage.getItem(k); }
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: "application/json" }));
+      a.download = "snaplist-raw-data.json";
+      document.body.appendChild(a); a.click();
+    } catch (e) {}
+  }
+  function show() {
+    if (boot.ready || document.getElementById("snapRescue") || !document.body) return;
+    var o = document.createElement("div"); o.id = "snapRescue";
+    o.style.cssText = "position:fixed;inset:0;z-index:99999;background:#101412;color:#e9eeea;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:16px system-ui,sans-serif";
+    o.innerHTML = '<h2 style="margin:0">Snap List is having trouble starting</h2><p style="margin:0;max-width:340px;color:#97a39c">Your tasks are safe. Try these in order.</p>';
+    [["Reload", function () { location.reload(); }], ["Repair app files", repair], ["Save a copy of my data", saveCopy]].forEach(function (b) {
+      var x = document.createElement("button");
+      x.textContent = b[0];
+      x.style.cssText = "font:inherit;font-weight:600;min-width:230px;padding:12px 18px;border-radius:99px;border:0;background:#63bd89;color:#08170e";
+      x.onclick = b[1]; o.appendChild(x);
+    });
+    document.body.appendChild(o);
+  }
+  window.__snapShowRescue = show;
+  if (/[?&]repair\b/.test(location.search)) repair();
+  setTimeout(function () { if (!boot.ready) show(); }, 6000);
+})();
+</script>
+<script src="script.js?v=10" defer></script>
 <title>Snap List</title>
 </head>
 <body>

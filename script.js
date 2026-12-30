@@ -65,10 +65,14 @@
 
   function fresh() { return { tasks: [], tags: [], schedules: [] }; }
   function load() {
-    var s = null;
-    try { s = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) {}
+    var raw = null, s = null;
+    try { raw = localStorage.getItem(STORE_KEY); s = JSON.parse(raw); } catch (e) {
+      // An unreadable save is kept aside before starting fresh, so nothing is ever silently lost.
+      try { if (raw && !localStorage.getItem(STORE_KEY + ".damaged")) localStorage.setItem(STORE_KEY + ".damaged", raw); } catch (e2) {}
+    }
     if (!s || !Array.isArray(s.tasks)) s = fresh();
-    return migrate(s);
+    s.tasks = s.tasks.filter(function (t) { return t && typeof t === "object" && t.id; });
+    try { return migrate(s); } catch (e) { return s; }
   }
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
@@ -125,9 +129,11 @@
       } catch (e) { resolve(null); }
     });
   }
+  // If the phone froze or closed the database while the app was in the background, reopen it and retry.
   function idbPut(id, rec) {
-    if (!db) return;
-    try { db.transaction("media", "readwrite").objectStore("media").put(rec, id); } catch (e) {}
+    function go(d) { try { d.transaction("media", "readwrite").objectStore("media").put(rec, id); return true; } catch (e) { return false; } }
+    if (db && go(db)) return;
+    openDB().then(function (d) { if (d) { db = d; go(d); } });
   }
   function idbDelete(id) {
     if (!db) return;
@@ -1751,20 +1757,39 @@
   }
 
   // ---------- Boot ----------
-  if (runSchedules()) save();
-  render();
-  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
-  openDB().then(function (d) {
-    db = d;
-    return idbLoadAll();
-  }).then(function (stored) {
-    Object.keys(stored).forEach(function (k) { if (!mediaMap[k]) mediaMap[k] = stored[k]; });
-    gcMedia();
+  try {
+    if (runSchedules()) save();
     render();
+    window.__snapBoot && (window.__snapBoot.ready = true);
+    var rescue = document.getElementById("snapRescue");
+    if (rescue) rescue.remove();
+  } catch (e) {
+    if (window.__snapShowRescue) window.__snapShowRescue();
+  }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  // Photos load separately, so a slow or stuck database never blocks the app. Retry if it stalls.
+  function loadMedia(tries) {
+    var done = false;
+    var timer = setTimeout(function () { if (!done && tries < 3) loadMedia(tries + 1); }, 8000);
+    openDB().then(function (d) {
+      db = d;
+      return idbLoadAll();
+    }).then(function (stored) {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      Object.keys(stored).forEach(function (k) { if (!mediaMap[k]) mediaMap[k] = stored[k]; });
+      gcMedia();
+      render();
+    }).catch(function () {});
+  }
+  loadMedia(0);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) return;
+    openDB().then(function (d) { if (d) { var old = db; db = d; try { if (old) old.close(); } catch (e) {} } });
   });
   setInterval(tick, 60000);
 
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(function () {});
   }
 })();
